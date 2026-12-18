@@ -412,6 +412,12 @@ details.panel > .panel-body {
   flex-shrink: 0;
 }
 
+.equip-row .eq-cost {
+  color: var(--muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .equip-row .eq-lb {
   display: flex;
   align-items: center;

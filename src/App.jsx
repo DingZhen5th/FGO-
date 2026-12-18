@@ -36,6 +36,9 @@ const DEFAULT_SETTINGS = {
   useSupportFront: true,
   useDreamFire: true,
   noSupport: false,
+  recommendSupport: true,
+  costLimit: 0,
+  supportForcedFront: false,
   hasGrand: false,
   grandWar: false,
   classLimit: [],
@@ -142,6 +145,7 @@ export default function App() {
   const [core, setCore] = useState(() => (Array.isArray(saved?.core) ? saved.core : []));
   const [dreamFire, setDreamFire] = useState(() => (Array.isArray(saved?.dreamFire) ? saved.dreamFire : []));
   const [grandIds, setGrandIds] = useState(() => (Array.isArray(saved?.grandIds) ? saved.grandIds : []));
+  const [blacklist, setBlacklist] = useState(() => (Array.isArray(saved?.blacklist) ? saved.blacklist : []));
   const [inventory, setInventory] = useState(() => saved?.inventory || null);
 
   useEffect(() => {
@@ -231,12 +235,12 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ settings, selected, core, dreamFire, grandIds, inventory }),
+        JSON.stringify({ settings, selected, core, dreamFire, grandIds, blacklist, inventory }),
       );
     } catch (_e) {
       /* ignore */
     }
-  }, [settings, selected, core, dreamFire, grandIds, inventory]);
+  }, [settings, selected, core, dreamFire, grandIds, blacklist, inventory]);
 
   const servantMap = useMemo(() => new Map((data?.servants || []).map((s) => [s.id, s])), [data]);
   const equipList = useMemo(() => (data?.equips || []).filter((e) => !e.limited), [data]);
@@ -268,10 +272,11 @@ export default function App() {
       coreIds: core,
       dreamFireIds: dreamFire,
       grandIds,
+      blacklistIds: blacklist,
       inventory,
       settings,
     });
-  }, [data, inventory, selected, core, dreamFire, grandIds, settings]);
+  }, [data, inventory, selected, core, dreamFire, grandIds, blacklist, settings]);
 
   function addSelected(id) {
     if (selected.includes(id) || selected.length >= ownLimit) return;
@@ -294,6 +299,9 @@ export default function App() {
   }
   function removeGrand(id) {
     setGrandIds(grandIds.filter((x) => x !== id));
+  }
+  function removeBlacklist(id) {
+    setBlacklist(blacklist.filter((x) => x !== id));
   }
   function toggleClassLimit(cls) {
     const cur = Array.isArray(settings.classLimit) ? settings.classLimit : [];
@@ -345,6 +353,7 @@ export default function App() {
   const ownedEquipCount = equipList.filter((e) => inventory?.[e.id]?.owned).length;
   const activeDreamFireCount = dreamFire.filter((id) => (servantMap.get(id)?.dreamFire || 0) > 0).length;
   const activeGrandCount = grandIds.filter((id) => servantMap.has(id)).length;
+  const activeBlacklistCount = blacklist.filter((id) => servantMap.has(id)).length;
   const frontMembers = result ? result.team.filter((m) => m.isFront) : [];
   const backMembers = result ? result.team.filter((m) => !m.isFront) : [];
 
@@ -450,6 +459,18 @@ export default function App() {
                   }
                 />
               </label>
+              <label title="0 表示不限">
+                Cost 上限{' '}
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={settings.costLimit ?? 0}
+                  onChange={(e) =>
+                    setSettings({ ...settings, costLimit: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                />
+              </label>
               <label>
                 <input
                   type="checkbox"
@@ -461,11 +482,29 @@ export default function App() {
               <label>
                 <input
                   type="checkbox"
+                  checked={settings.recommendSupport !== false}
+                  disabled={!!settings.noSupport}
+                  onChange={(e) => setSettings({ ...settings, recommendSupport: e.target.checked })}
+                />
+                推荐助战（礼装）
+              </label>
+              <label>
+                <input
+                  type="checkbox"
                   checked={settings.useSupportFront !== false}
                   disabled={!!settings.noSupport}
                   onChange={(e) => setSettings({ ...settings, useSupportFront: e.target.checked })}
                 />
                 助战前卫全队 +4%
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!settings.supportForcedFront}
+                  disabled={!!settings.noSupport}
+                  onChange={(e) => setSettings({ ...settings, supportForcedFront: e.target.checked })}
+                />
+                助战强制首发（前卫）
               </label>
               <label>
                 <input
@@ -611,6 +650,9 @@ export default function App() {
                       <span className="eq-eff">
                         {e.effectDesc} {text}
                       </span>
+                      <span className="eq-cost" title="Cost">
+                        C{e.cost}
+                      </span>
                       {e.hasLb && (
                         <label className="eq-lb" title="最大解放（满破）">
                           <input
@@ -704,6 +746,37 @@ export default function App() {
               </div>
             </div>
           </details>
+
+          <details className="panel">
+            <summary>从者黑名单（已标记 {activeBlacklistCount} 人）</summary>
+            <div className="panel-body">
+              <p className="hint">
+                标记不想被推荐上场的从者。自动补位（含羁绊15池 / 冠位池 / 特性匹配）与助战推荐会排除他们；手动必上不受影响。
+              </p>
+              <div className="chips">
+                {blacklist.map((id) => {
+                  const s = servantMap.get(id);
+                  if (!s) return null;
+                  return (
+                    <span className="chip" key={id}>
+                      {s.name}
+                      <button title="移除" onClick={() => removeBlacklist(id)}>
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <ServantSearch
+                  servants={data.servants}
+                  excludeIds={blacklist}
+                  onPick={(id) => setBlacklist([...blacklist, id])}
+                  placeholder="搜索并添加黑名单从者..."
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="right">
@@ -727,6 +800,17 @@ export default function App() {
                   <div>
                     基础羁绊 {result.baseBond} · 梦火加成 +{fmtPct(result.dreamBonus)}
                   </div>
+                  <div
+                    style={
+                      result.cost.limit > 0 && result.cost.total > result.cost.limit
+                        ? { color: '#f3a6a6' }
+                        : undefined
+                    }
+                  >
+                    Cost：{result.cost.total}
+                    {result.cost.limit > 0 ? ` / ${result.cost.limit}` : '（未设上限）'}
+                    （从者 {result.cost.servantCost} + 礼装 {result.cost.equipCost}）
+                  </div>
                   <div>
                     {result.noSupport
                       ? '不借助战：自己 6 人上阵（无助战 +4%）'
@@ -742,36 +826,6 @@ export default function App() {
                 <div className="support-card">
                   <div className="section-title" style={{ marginBottom: 4 }}>
                     助战推荐{result.support.grand ? '（冠位助战 · 2 礼装）' : '（1 礼装）'}
-                  </div>
-                  <div className="sup-row">
-                    <span className="sup-label">助战从者</span>
-                    <span>
-                      {result.support.grand ? (
-                        result.support.pickServant ? (
-                          <>
-                            冠位从者：{result.support.pickServant.name}（No.{result.support.pickServant.no}{' '}
-                            ·{' '}
-                            {CLASS_CN[result.support.pickServant.cls] || result.support.pickServant.cls}）
-                            {result.support.pickServant.count > 1
-                              ? ` 等 ${result.support.pickServant.count} 人`
-                              : ''}
-                          </>
-                        ) : (
-                          <span style={{ color: '#f3a6a6' }}>
-                            {result.support.note || '冠位池中无符合条件的冠位从者'}
-                          </span>
-                        )
-                      ) : (
-                        <>
-                          任意
-                          {result.classLimit && result.classLimit.length > 0
-                            ? `（职阶限定：${result.classLimit
-                                .map((c) => CLASS_CN[c] || c)
-                                .join(' / ')}）`
-                            : ''}
-                        </>
-                      )}
-                    </span>
                   </div>
                   <div className="sup-row">
                     <span className="sup-label">助战礼装</span>
@@ -790,7 +844,13 @@ export default function App() {
                   </div>
                   <div className="sup-row">
                     <span className="sup-label">位置</span>
-                    <span>{result.supportFront ? '前卫（全队 +4%）' : '替补（不触发 +4%）'}</span>
+                    <span>
+                      {result.supportFront
+                        ? result.supportBonus > 0
+                          ? '前卫（全队 +4%）'
+                          : '前卫（强制首发）'
+                        : '替补（不触发 +4%）'}
+                    </span>
                   </div>
                 </div>
               )}

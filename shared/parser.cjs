@@ -126,6 +126,7 @@ function parseEquip(e) {
     no: e.collectionNo,
     name: e.name,
     rarity: e.rarity,
+    cost: e.cost || 0,
     limited,
     hasLb,
     condName,
@@ -176,6 +177,7 @@ function parseServant(s) {
     name: s.name,
     cls: s.className || '',
     rarity: s.rarity || 0,
+    cost: s.cost || 0,
     traitIds: traits.map((t) => t.id),
     dreamFire,
   };
@@ -187,7 +189,7 @@ function parseAll(servantsRaw, equipsRaw, meta = {}) {
   for (const s of servantsRaw || []) {
     if (!s || !s.id) continue;
     if (!(s.collectionNo > 0)) continue; // 排除敌人 / 无图鉴编号条目
-    if (s.className === 'shielder') continue; // 玛修不可装备概念礼装，排除
+    if (s.type !== 'normal') continue; // 排除玛修(heroine)与图鉴敌人(enemyCollectionDetail，不可编成)
     if (servantMap.has(s.id)) continue;
     const p = parseServant(s);
     servantMap.set(s.id, p);

@@ -70,7 +70,7 @@ export function buildEquipTypes(equips, inventory) {
     const label = eq.name + (eq.hasLb ? (lb ? '（满破）' : '（未满破）') : '');
     for (let k = 0; k < count; k++) {
       t.capacity += 1;
-      t.instances.push({ equipId: eq.id, name: eq.name, lb, label });
+      t.instances.push({ equipId: eq.id, name: eq.name, lb, label, cost: eq.cost || 0 });
     }
   }
   return [...typeMap.values()];
@@ -80,7 +80,7 @@ export function buildEquipTypes(equips, inventory) {
  * 求解礼装槽位最优分配（最大化 Σ weights[i] × (base×rateEq + addEq)）
  * 支持每名从者 1~2 个槽（戴冠战冠位从者 2 槽）；同一从者两槽不可装备同名礼装
  */
-function solveEquipAssignment({ team, weights, types, baseBond, traitsOf, slotsPerOwner }) {
+function solveEquipAssignment({ team, weights, types, baseBond, traitsOf, slotsPerOwner, costBudget = Infinity }) {
   const n = team.length;
   const typeInfos = types.map((t, idx) => {
     if (t.target === 'self') {
@@ -129,17 +129,23 @@ function solveEquipAssignment({ team, weights, types, baseBond, traitsOf, slotsP
   let nodes = 0;
   const NODE_LIMIT = 4000000;
 
-  function pickInstance(ti, owner) {
+  function pickInstance(ti, owner, remainingCost) {
     const t = typeInfos[ti];
+    const costLimited = Number.isFinite(costBudget);
+    let bestK = -1;
     for (let k = 0; k < t.instances.length; k++) {
       if (consumed[ti][k]) continue;
-      if (usedNames[owner].has(t.instances[k].name)) continue;
-      return k;
+      const inst = t.instances[k];
+      if (usedNames[owner].has(inst.name)) continue;
+      const c = inst.cost || 0;
+      if (costLimited && c > remainingCost) continue;
+      if (!costLimited) return k; // 不限 cost：取首个可用实例
+      if (bestK < 0 || c < (t.instances[bestK].cost || 0)) bestK = k; // 限 cost：取最低 cost 实例
     }
-    return -1;
+    return costLimited ? bestK : -1;
   }
 
-  function dfs(slotIdx, pfMin, cur) {
+  function dfs(slotIdx, pfMin, cur, spentCost) {
     nodes += 1;
     if (nodes > NODE_LIMIT) return;
     const remaining = total - slotIdx;
@@ -153,16 +159,18 @@ function solveEquipAssignment({ team, weights, types, baseBond, traitsOf, slotsP
     const ub = prefix[Math.min(remaining, prefix.length - 1)] || 0;
     if (cur + ub <= best + 1e-9) return;
     const owner = slots[slotIdx];
+    const remainCost = Number.isFinite(costBudget) ? costBudget - spentCost : Infinity;
 
     // ptFull 型：按类型索引非递减选取，避免槽间排列重复
     for (let p = pfMin; p < pfList.length; p++) {
       const t = pfList[p];
-      const k = pickInstance(t.idx, owner);
+      const k = pickInstance(t.idx, owner, remainCost);
       if (k < 0) continue;
+      const c = t.instances[k].cost || 0;
       consumed[t.idx][k] = true;
       usedNames[owner].add(t.instances[k].name);
       curAssign[slotIdx] = { ti: t.idx, k };
-      dfs(slotIdx + 1, p, cur + t.pfGain);
+      dfs(slotIdx + 1, p, cur + t.pfGain, spentCost + c);
       curAssign[slotIdx] = null;
       usedNames[owner].delete(t.instances[k].name);
       consumed[t.idx][k] = false;
@@ -171,20 +179,21 @@ function solveEquipAssignment({ team, weights, types, baseBond, traitsOf, slotsP
     for (const t of selfList) {
       const g = t.selfGains[owner];
       if (g <= 0) continue;
-      const k = pickInstance(t.idx, owner);
+      const k = pickInstance(t.idx, owner, remainCost);
       if (k < 0) continue;
+      const c = t.instances[k].cost || 0;
       consumed[t.idx][k] = true;
       usedNames[owner].add(t.instances[k].name);
       curAssign[slotIdx] = { ti: t.idx, k };
-      dfs(slotIdx + 1, pfMin, cur + g);
+      dfs(slotIdx + 1, pfMin, cur + g, spentCost + c);
       curAssign[slotIdx] = null;
       usedNames[owner].delete(t.instances[k].name);
       consumed[t.idx][k] = false;
     }
     // 该槽不装备礼装
-    dfs(slotIdx + 1, pfMin, cur);
+    dfs(slotIdx + 1, pfMin, cur, spentCost);
   }
-  dfs(0, 0, 0);
+  dfs(0, 0, 0, 0);
 
   const slotType = new Array(total).fill(-1);
   const slotInstance = new Array(total).fill(null);
@@ -268,9 +277,10 @@ function pickSupportEquips({ team, weights, equips, baseBond, traitsOf, count })
  *   coreIds: number[] 核心角色（mode=core 时生效）
  *   dreamFireIds: number[] 我的羁绊15从者池
  *   grandIds: number[] 我的冠位从者池
+ *   blacklistIds: number[] 从者黑名单（不参与空位/助战推荐）
  *   inventory: { [equipId]: { owned, lb, count } }
  *   settings: { mode:'core'|'total', baseBond, useFront, useSupportFront, useDreamFire, noSupport,
- *               hasGrand, grandWar, classLimit: string[] }
+ *               hasGrand, grandWar, classLimit: string[], recommendSupport, costLimit, supportForcedFront }
  */
 export function optimizeTeam(input) {
   const {
@@ -280,6 +290,7 @@ export function optimizeTeam(input) {
     coreIds = [],
     dreamFireIds = [],
     grandIds = [],
+    blacklistIds = [],
     inventory = {},
     settings = {},
   } = input || {};
@@ -299,18 +310,22 @@ export function optimizeTeam(input) {
   const useSupportFront = settings.useSupportFront !== false;
   const useDreamFire = settings.useDreamFire !== false;
   const useSupport = !settings.noSupport; // 默认借助战；noSupport=true 时自己上 6 人
+  const recommendSupport = settings.recommendSupport !== false; // 是否推荐助战（礼装）
   const hasGrand = !!settings.hasGrand;
   const grandWarActive = hasGrand && !!settings.grandWar; // 戴冠战：冠位从者 2 礼装槽
   const classLimit = Array.isArray(settings.classLimit) ? settings.classLimit : [];
   const classOk = (s) => classLimit.length === 0 || classLimit.includes(s.cls);
   const ownSize = useSupport ? OWN_TEAM_SIZE : MAX_OWN_TEAM_SIZE;
   const baseBond = Math.max(0, Number(settings.baseBond) || 0);
+  const costLimit = Math.max(0, Number(settings.costLimit) || 0); // 0 = 不限
+  const supportForcedFront = !!settings.supportForcedFront; // 助战强制首发（固定占 1 个前卫位）
   const mode = settings.mode === 'core' ? 'core' : 'total';
   const warnings = [];
 
   // 1) 必上角色
   const picked = [];
   const pickedIds = new Set();
+  let pickedCost = 0;
   for (const id of selectedIds || []) {
     if (picked.length >= ownSize) {
       warnings.push(`必上角色超过 ${ownSize} 人，已忽略多余角色`);
@@ -320,17 +335,23 @@ export function optimizeTeam(input) {
     if (!s || pickedIds.has(s.id)) continue;
     pickedIds.add(s.id);
     picked.push(s);
+    pickedCost += s.cost || 0;
   }
   if (classLimit.length) {
     for (const s of picked) {
       if (!classOk(s)) warnings.push(`必上角色「${s.name}」不符合职阶限定`);
     }
   }
+  if (costLimit > 0 && pickedCost > costLimit) {
+    warnings.push(`从者 Cost 已超过上限（${pickedCost} > ${costLimit}），无法装备礼装`);
+  }
 
   const dfSet = new Set((dreamFireIds || []).map(Number));
   const hasDreamFire = (s) => dfSet.has(s.id) && s.dreamFire > 0;
   const grandSet = new Set((grandIds || []).map(Number));
   const isGrand = (s) => hasGrand && grandSet.has(s.id);
+  const blackSet = new Set((blacklistIds || []).map(Number));
+  const isBlacklisted = (s) => blackSet.has(s.id);
 
   const types = buildEquipTypes(equips, inventory);
 
@@ -345,8 +366,11 @@ export function optimizeTeam(input) {
     if (picked.length >= ownSize) return false;
     if (!s || pickedIds.has(s.id)) return false;
     if (!classOk(s)) return false;
+    if (isBlacklisted(s)) return false;
+    if (costLimit > 0 && pickedCost + (s.cost || 0) > costLimit) return false;
     pickedIds.add(s.id);
     picked.push(s);
+    pickedCost += s.cost || 0;
     vacantPicks.push({ servant: s, reason });
     return true;
   };
@@ -382,9 +406,16 @@ export function optimizeTeam(input) {
       }
       return score;
     };
-    const pool = (servants || []).filter((s) => !pickedIds.has(s.id) && classOk(s));
-    const scored = pool.map((s) => ({ s, sc: scoreOf(s) }));
-    scored.sort((a, b) => b.sc - a.sc || a.s.no - b.s.no || a.s.id - b.s.id);
+    const pool = (servants || []).filter((s) => !pickedIds.has(s.id) && classOk(s) && !isBlacklisted(s));
+    const scored = pool.map((s) => ({ s, sc: scoreOf(s), c: Math.max(1, s.cost || 1) }));
+    if (costLimit > 0) {
+      // 有 Cost 上限时按“得分/费用”性价比排序，尽量给礼装留出 Cost
+      scored.sort(
+        (a, b) => b.sc / b.c - a.sc / a.c || a.c - b.c || a.s.no - b.s.no || a.s.id - b.s.id,
+      );
+    } else {
+      scored.sort((a, b) => b.sc - a.sc || a.s.no - b.s.no || a.s.id - b.s.id);
+    }
     for (const { s, sc } of scored) {
       if (picked.length >= ownSize) break;
       addVacant(s, sc > 0 ? '特性礼装匹配最佳（工具人）' : '工具人（对目标加成无影响，可任意替换）');
@@ -415,13 +446,22 @@ export function optimizeTeam(input) {
   }
   const weights = picked.map((s) => (effectiveMode === 'core' ? (coreSet.has(s.id) ? 1 : 0) : 1));
 
-  // 5) 礼装最优分配（与位置无关，只需求解一次）
+  // 5) 礼装最优分配（与位置无关，只需求解一次；受剩余 Cost 预算约束）
   const slotsPerOwner = picked.map((s) => (grandWarActive && isGrand(s) ? 2 : 1));
-  const equipRes = solveEquipAssignment({ team: picked, weights, types, baseBond, traitsOf, slotsPerOwner });
+  const equipBudget = costLimit > 0 ? Math.max(0, costLimit - pickedCost) : Infinity;
+  const equipRes = solveEquipAssignment({
+    team: picked,
+    weights,
+    types,
+    baseBond,
+    traitsOf,
+    slotsPerOwner,
+    costBudget: equipBudget,
+  });
 
   // 6) 助战推荐礼装（不受我的库存限制；冠位助战 2 张）
   let supEquips = [];
-  if (useSupport) {
+  if (useSupport && recommendSupport) {
     supEquips = pickSupportEquips({
       team: picked,
       weights,
@@ -446,9 +486,15 @@ export function optimizeTeam(input) {
   }
 
   // 7) 前卫分配枚举（常规：5 自己 + 可选助战；不借：6 自己；选 3 个前卫）
+  //    supportForcedFront：助战强制首发，固定占 1 个前卫位（自己从其余人中选 2）
   const ownIndexes = [...Array(n).keys()];
-  const frontCandidates = useSupport && useSupportFront ? [...ownIndexes, 'support'] : ownIndexes;
-  const combos = combinations(frontCandidates, Math.min(FRONT_SIZE, frontCandidates.length));
+  let combos;
+  if (useSupport && supportForcedFront) {
+    combos = combinations(ownIndexes, Math.max(0, FRONT_SIZE - 1)).map((c) => [...c, 'support']);
+  } else {
+    const frontCandidates = useSupport && useSupportFront ? [...ownIndexes, 'support'] : ownIndexes;
+    combos = combinations(frontCandidates, Math.min(FRONT_SIZE, frontCandidates.length));
+  }
 
   let best = null;
   for (const combo of combos) {
@@ -550,27 +596,20 @@ export function optimizeTeam(input) {
     if (m.isCore) coreBond += m.bond;
   }
 
-  // 9) 助战推荐信息
+  // 我方礼装 Cost 合计（助战礼装由好友提供，不计入）
+  let equipCost = 0;
+  for (let si = 0; si < equipRes.slots.length; si++) {
+    if (equipRes.slotAssign[si]) equipCost += equipRes.slotInstance[si].cost || 0;
+  }
+
+  // 9) 助战推荐信息（仅推荐礼装）
   let support;
-  if (!useSupport) {
-    support = { enabled: false, grand: false, pickServant: null, note: '', equipments: [] };
+  if (!useSupport || !recommendSupport) {
+    support = { enabled: false, grand: false, equipments: [] };
   } else {
-    let pickServant = null;
-    let note = '';
-    if (hasGrand) {
-      const cands = inPool(grandSet).filter((s) => classOk(s));
-      if (cands.length) {
-        const c = cands[0];
-        pickServant = { id: c.id, no: c.no, name: c.name, cls: c.cls, rarity: c.rarity, count: cands.length };
-      } else {
-        note = '冠位池中无符合条件的冠位从者';
-      }
-    }
     support = {
       enabled: true,
       grand: hasGrand,
-      pickServant,
-      note,
       equipments: supEquips.map((e) => ({
         equipId: e.equipId,
         name: e.name,
@@ -608,6 +647,12 @@ export function optimizeTeam(input) {
       teamBond,
       coreBond,
       coreCount: team.filter((m) => m.isCore).length,
+    },
+    cost: {
+      limit: costLimit,
+      servantCost: pickedCost,
+      equipCost,
+      total: pickedCost + equipCost,
     },
     selectionCount: n,
   };
