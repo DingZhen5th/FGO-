@@ -583,6 +583,11 @@ details.panel > .panel-body {
   color: #d9b66a;
 }
 
+.badge.grand {
+  background: rgba(180, 130, 255, 0.16);
+  color: #c9a6ff;
+}
+
 .mc-equip {
   display: flex;
   align-items: center;
@@ -681,6 +686,58 @@ details.bd li {
 .vacant-item .v-reason {
   color: var(--green);
   font-size: 12px;
+}
+
+/* ---------- 职阶限定 / 助战推荐 ---------- */
+.class-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.class-chip {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: #c2c9d8;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 12px;
+}
+
+.class-chip:hover {
+  background: var(--bg-hover);
+}
+
+.class-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: #9dc2ff;
+}
+
+.support-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 14px 10px;
+  margin-bottom: 12px;
+}
+
+.sup-row {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: #c2c9d8;
+  padding: 3px 0;
+}
+
+.sup-label {
+  color: var(--muted);
+  width: 62px;
+  flex-shrink: 0;
+}
+
+.sup-eq + .sup-eq {
+  margin-left: 10px;
 }
 
 /* ---------- loading / error ---------- */

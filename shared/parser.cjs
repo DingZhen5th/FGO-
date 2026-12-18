@@ -26,6 +26,12 @@ function extractCondName(detail) {
   return m ? m[1] : null;
 }
 
+/** 抽取“助战时增加 X%”数值（如午茶时光满破 15% / 未满破 3%） */
+function extractSupportRate(detail) {
+  const m = /助战时增加(\d+)%/.exec(detail || '');
+  return m ? Number(m[1]) / 100 : 0;
+}
+
 /** 条件是否作用于该从者。cond 为 null 表示无条件 */
 function condMatches(cond, traitIdSet) {
   if (!cond) return true;
@@ -83,6 +89,7 @@ function parseEquip(e) {
       add,
       target: selfCount > 0 && fullCount === 0 ? 'self' : 'full',
       cond: condGroups.length ? condGroups : null,
+      supportRate: extractSupportRate(detail),
       limited: stageLimited,
       text: detail,
     };
@@ -129,6 +136,7 @@ function parseEquip(e) {
       add: max.add,
       target: max.target,
       cond: max.cond,
+      supportRate: max.supportRate || 0,
       limited: !!max.limited,
     },
     base: {
@@ -136,6 +144,7 @@ function parseEquip(e) {
       add: base.add,
       target: base.target,
       cond: base.cond,
+      supportRate: base.supportRate || 0,
       limited: !!base.limited,
     },
   };

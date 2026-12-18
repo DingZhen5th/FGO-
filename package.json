@@ -1,7 +1,7 @@
 {
   "name": "fgo-bond-calculator",
   "productName": "FGO羁绊计算器",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",

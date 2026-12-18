@@ -35,7 +35,27 @@ const DEFAULT_SETTINGS = {
   useFront: true,
   useSupportFront: true,
   useDreamFire: true,
+  noSupport: false,
+  hasGrand: false,
+  grandWar: false,
+  classLimit: [],
 };
+
+const CLASS_OPTIONS = [
+  ['saber', '剑士'],
+  ['archer', '弓兵'],
+  ['lancer', '枪兵'],
+  ['rider', '骑兵'],
+  ['caster', '魔术师'],
+  ['assassin', '暗匿者'],
+  ['berserker', '狂战士'],
+  ['ruler', '裁定者'],
+  ['avenger', '复仇者'],
+  ['moonCancer', '月之癌'],
+  ['alterEgo', '他人格'],
+  ['foreigner', '降临者'],
+  ['pretender', '伪装者'],
+];
 
 const fmtPct = (r) => `${Math.round(r * 1000) / 10}%`;
 
@@ -121,6 +141,7 @@ export default function App() {
   const [selected, setSelected] = useState(() => (Array.isArray(saved?.selected) ? saved.selected : []));
   const [core, setCore] = useState(() => (Array.isArray(saved?.core) ? saved.core : []));
   const [dreamFire, setDreamFire] = useState(() => (Array.isArray(saved?.dreamFire) ? saved.dreamFire : []));
+  const [grandIds, setGrandIds] = useState(() => (Array.isArray(saved?.grandIds) ? saved.grandIds : []));
   const [inventory, setInventory] = useState(() => saved?.inventory || null);
 
   useEffect(() => {
@@ -210,12 +231,12 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ settings, selected, core, dreamFire, inventory }),
+        JSON.stringify({ settings, selected, core, dreamFire, grandIds, inventory }),
       );
     } catch (_e) {
       /* ignore */
     }
-  }, [settings, selected, core, dreamFire, inventory]);
+  }, [settings, selected, core, dreamFire, grandIds, inventory]);
 
   const servantMap = useMemo(() => new Map((data?.servants || []).map((s) => [s.id, s])), [data]);
   const equipList = useMemo(() => (data?.equips || []).filter((e) => !e.limited), [data]);
@@ -235,6 +256,9 @@ export default function App() {
     [data],
   );
 
+  const ownLimit = settings.noSupport ? 6 : 5;
+  const classLimit = Array.isArray(settings.classLimit) ? settings.classLimit : [];
+
   const result = useMemo(() => {
     if (!data || !inventory) return null;
     return optimizeTeam({
@@ -243,13 +267,14 @@ export default function App() {
       selectedIds: selected,
       coreIds: core,
       dreamFireIds: dreamFire,
+      grandIds,
       inventory,
       settings,
     });
-  }, [data, inventory, selected, core, dreamFire, settings]);
+  }, [data, inventory, selected, core, dreamFire, grandIds, settings]);
 
   function addSelected(id) {
-    if (selected.includes(id) || selected.length >= 6) return;
+    if (selected.includes(id) || selected.length >= ownLimit) return;
     setSelected([...selected, id]);
     setCore((prev) => (prev.includes(id) ? prev : [...prev, id]));
   }
@@ -266,6 +291,14 @@ export default function App() {
   }
   function removeDreamFire(id) {
     setDreamFire(dreamFire.filter((x) => x !== id));
+  }
+  function removeGrand(id) {
+    setGrandIds(grandIds.filter((x) => x !== id));
+  }
+  function toggleClassLimit(cls) {
+    const cur = Array.isArray(settings.classLimit) ? settings.classLimit : [];
+    const next = cur.includes(cls) ? cur.filter((x) => x !== cls) : [...cur, cls];
+    setSettings({ ...settings, classLimit: next });
   }
   function updateInv(id, patch) {
     setInventory((prev) => ({
@@ -311,6 +344,7 @@ export default function App() {
 
   const ownedEquipCount = equipList.filter((e) => inventory?.[e.id]?.owned).length;
   const activeDreamFireCount = dreamFire.filter((id) => (servantMap.get(id)?.dreamFire || 0) > 0).length;
+  const activeGrandCount = grandIds.filter((id) => servantMap.has(id)).length;
   const frontMembers = result ? result.team.filter((m) => m.isFront) : [];
   const backMembers = result ? result.team.filter((m) => !m.isFront) : [];
 
@@ -331,10 +365,13 @@ export default function App() {
         </span>
         {m.isCore && <span className="badge core">★核心</span>}
         {m.isDreamFire && <span className="badge df">梦火</span>}
+        {m.isGrand && <span className="badge grand">冠位</span>}
       </div>
       <div className="mc-equip">
         <span className="eq-label">礼装</span>
-        {m.equipped ? <b>{m.equipped.label}</b> : <i style={{ color: 'var(--muted)' }}>未装备</i>}
+        {m.equipments && m.equipments.length
+          ? m.equipments.map((e, i) => <b key={i}>{e.label}</b>)
+          : <i style={{ color: 'var(--muted)' }}>未装备</i>}
       </div>
       <div className="mc-bond">
         <span>
@@ -398,7 +435,7 @@ export default function App() {
             <div className="mode-desc">
               {settings.mode === 'core'
                 ? '只最大化标★核心角色的羁绊，其他位置为工具人（可点击★取消核心）'
-                : '最大化队伍 6 人羁绊获得量总和'}
+                : `最大化自己 ${ownLimit} 名从者的羁绊获得量总和`}
             </div>
             <div className="param-grid">
               <label>
@@ -424,7 +461,8 @@ export default function App() {
               <label>
                 <input
                   type="checkbox"
-                  checked={settings.useSupportFront}
+                  checked={settings.useSupportFront !== false}
+                  disabled={!!settings.noSupport}
                   onChange={(e) => setSettings({ ...settings, useSupportFront: e.target.checked })}
                 />
                 助战前卫全队 +4%
@@ -437,12 +475,62 @@ export default function App() {
                 />
                 梦火的引导 +25%
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!settings.noSupport}
+                  onChange={(e) => setSettings({ ...settings, noSupport: e.target.checked })}
+                />
+                不借助战（自己 6 人）
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!settings.hasGrand}
+                  onChange={(e) => setSettings({ ...settings, hasGrand: e.target.checked })}
+                />
+                有冠位从者
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!settings.grandWar}
+                  disabled={!settings.hasGrand}
+                  onChange={(e) => setSettings({ ...settings, grandWar: e.target.checked })}
+                />
+                戴冠战（冠位 2 礼装）
+              </label>
             </div>
           </div>
 
           <div className="section">
             <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>必上角色（{selected.length}/6）</span>
+              <span>
+                职阶限定
+                {classLimit.length > 0 ? `（已选 ${classLimit.length}）` : '（不限）'}
+              </span>
+              {classLimit.length > 0 && (
+                <button className="btn" onClick={() => setSettings({ ...settings, classLimit: [] })}>
+                  清空
+                </button>
+              )}
+            </div>
+            <div className="class-chips">
+              {CLASS_OPTIONS.map(([key, label]) => (
+                <button
+                  key={key}
+                  className={'class-chip' + (classLimit.includes(key) ? ' active' : '')}
+                  onClick={() => toggleClassLimit(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="section">
+            <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>必上角色（{selected.length}/{ownLimit}）</span>
               {selected.length > 0 && (
                 <button className="btn" onClick={clearSelected}>
                   清空
@@ -453,8 +541,8 @@ export default function App() {
               servants={data.servants}
               excludeIds={selected}
               onPick={addSelected}
-              placeholder={selected.length >= 6 ? '已满 6 人' : '搜索从者名称 / 图鉴编号...'}
-              disabled={selected.length >= 6}
+              placeholder={selected.length >= ownLimit ? `已满 ${ownLimit} 人` : '搜索从者名称 / 图鉴编号...'}
+              disabled={selected.length >= ownLimit}
             />
             <div className="chips">
               {selected.map((id) => {
@@ -474,6 +562,9 @@ export default function App() {
                       ★
                     </button>
                     {s.name}
+                    {settings.hasGrand && grandIds.includes(id) && (
+                      <span className="badge grand">冠</span>
+                    )}
                     <button title="移除" onClick={() => removeSelected(id)}>
                       ×
                     </button>
@@ -582,6 +673,37 @@ export default function App() {
               </div>
             </div>
           </details>
+
+          <details className="panel">
+            <summary>我的冠位从者（已标记 {activeGrandCount} 人）</summary>
+            <div className="panel-body">
+              <p className="hint">
+                标记已戴冠（冠位选定）的从者。勾选「有冠位从者」后生效：戴冠战中每人 2 张礼装、助战推荐冠位从者、空位优先从名单补位。
+              </p>
+              <div className="chips">
+                {grandIds.map((id) => {
+                  const s = servantMap.get(id);
+                  if (!s) return null;
+                  return (
+                    <span className="chip" key={id}>
+                      {s.name}
+                      <button title="移除" onClick={() => removeGrand(id)}>
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <ServantSearch
+                  servants={data.servants}
+                  excludeIds={grandIds}
+                  onPick={(id) => setGrandIds([...grandIds, id])}
+                  placeholder="搜索并添加冠位从者..."
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="right">
@@ -606,13 +728,72 @@ export default function App() {
                     基础羁绊 {result.baseBond} · 梦火加成 +{fmtPct(result.dreamBonus)}
                   </div>
                   <div>
-                    {result.supportFront
-                      ? '助战位：放前卫（全队 +4%）'
-                      : '助战位：放替补（不触发 +4%）'}
+                    {result.noSupport
+                      ? '不借助战：自己 6 人上阵（无助战 +4%）'
+                      : result.grandWar
+                        ? '戴冠战：冠位从者 2 张礼装'
+                        : '常规编成：自己 5 人 + 助战 1 人'}
                   </div>
                   <div>最终羁绊 = 基础 × (1 + 百分比合计) + 固定值</div>
                 </div>
               </div>
+
+              {result.support && result.support.enabled && (
+                <div className="support-card">
+                  <div className="section-title" style={{ marginBottom: 4 }}>
+                    助战推荐{result.support.grand ? '（冠位助战 · 2 礼装）' : '（1 礼装）'}
+                  </div>
+                  <div className="sup-row">
+                    <span className="sup-label">助战从者</span>
+                    <span>
+                      {result.support.grand ? (
+                        result.support.pickServant ? (
+                          <>
+                            冠位从者：{result.support.pickServant.name}（No.{result.support.pickServant.no}{' '}
+                            ·{' '}
+                            {CLASS_CN[result.support.pickServant.cls] || result.support.pickServant.cls}）
+                            {result.support.pickServant.count > 1
+                              ? ` 等 ${result.support.pickServant.count} 人`
+                              : ''}
+                          </>
+                        ) : (
+                          <span style={{ color: '#f3a6a6' }}>
+                            {result.support.note || '冠位池中无符合条件的冠位从者'}
+                          </span>
+                        )
+                      ) : (
+                        <>
+                          任意
+                          {result.classLimit && result.classLimit.length > 0
+                            ? `（职阶限定：${result.classLimit
+                                .map((c) => CLASS_CN[c] || c)
+                                .join(' / ')}）`
+                            : ''}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <div className="sup-row">
+                    <span className="sup-label">助战礼装</span>
+                    <span>
+                      {result.support.equipments.length > 0 ? (
+                        result.support.equipments.map((e, i) => (
+                          <span key={i} className="sup-eq">
+                            {e.label}（{e.effectDesc} {e.rate > 0 ? `+${fmtPct(e.rate)}` : ''}
+                            {e.add > 0 ? ` +${e.add}` : ''}）
+                          </span>
+                        ))
+                      ) : (
+                        <span style={{ color: 'var(--muted)' }}>无可用礼装</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="sup-row">
+                    <span className="sup-label">位置</span>
+                    <span>{result.supportFront ? '前卫（全队 +4%）' : '替补（不触发 +4%）'}</span>
+                  </div>
+                </div>
+              )}
 
               {result.warnings.map((w, i) => (
                 <div className="warn-box" key={i}>

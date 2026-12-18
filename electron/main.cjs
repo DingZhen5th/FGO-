@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const parser = require(path.join(__dirname, '..', 'shared', 'parser.cjs'));
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const CACHE_FILE_NAME = `bond-data-cn-v${CACHE_VERSION}.json`;
 const API_INFO = 'https://api.atlasacademy.io/info';
 const EQUIP_URL = 'https://api.atlasacademy.io/export/CN/nice_equip.json';
